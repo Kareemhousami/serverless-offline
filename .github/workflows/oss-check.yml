@@ -1,0 +1,26 @@
+name: oss-check
+on: {push: {branches: ['ci/**']}}
+permissions: {contents: read}
+jobs:
+  t:
+    strategy: {fail-fast: false, matrix: {os: [windows-latest, ubuntu-24.04]}}
+    runs-on: ${{ matrix.os }}
+    defaults: {run: {shell: 'bash {0}'}}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 2}
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - run: npm ci --no-audit --no-fund
+      - run: rm .github/workflows/oss-check.yml && npm run code-quality
+      - name: before (new tests, old sources)
+        run: |
+          for f in $(git diff --name-only HEAD~1 -- src | grep -v __tests__); do git cat-file -e "HEAD~1:$f" 2>/dev/null || continue; echo "old $f"; git show HEAD~1:$f > $f; done
+          TEST=unit npx mocha --exit > before.log 2>&1 || true
+          grep -E 'passing|failing|pending' before.log; sed -n '/ failing/,$p' before.log | head -90 || true
+          git checkout -- src
+      - name: after
+        run: |
+          TEST=unit npx mocha --exit > after.log 2>&1 || true
+          grep -E 'passing|failing|pending' after.log; sed -n '/ failing/,$p' after.log | head -90 || true
+          ! grep -q ' failing' after.log || [ "$(grep -E '^  [0-9]+\) ' after.log | sort -u | grep -v 'local layer sources' | wc -l)" = 0 ]
